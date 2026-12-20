@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import closing, contextmanager
 import csv
 import datetime as dt
 import hashlib
@@ -83,7 +83,18 @@ def connect(url, headers):
     conn.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=u.hostname)
     try:
         conn.request("GET", urlunsplit(("", "", u.path, u.query, "")), headers=headers)
-        return conn.getresponse()
+        response = conn.getresponse()
+        return managed_response(conn, response)
+    except BaseException:
+        conn.close()
+        raise
+
+
+@contextmanager
+def managed_response(conn, response):
+    try:
+        with response:
+            yield response
     finally:
         conn.close()
 
@@ -230,10 +241,11 @@ class Store:
                         exe = shutil.which("ffprobe")
                         if not exe:
                             raise ValueError("Install FFmpeg with ffprobe on PATH")
-                        result = subprocess.run([exe, "-v", "error", "-protocol_whitelist", "pipe",
+                        with path.open('rb') as stream:
+                            result = subprocess.run([exe, "-v", "error", "-protocol_whitelist", "pipe",
                             "-format_whitelist", "mov,matroska,webm,mp3,ogg,gif,image2pipe,png_pipe,jpeg_pipe,webp_pipe",
                             "-show_entries", "stream=codec_name", "-of", "csv=p=0", "pipe:0"],
-                            stdin=path.open("rb"), capture_output=True, timeout=20)
+                            stdin=stream, capture_output=True, timeout=20)
                         note = result.stdout.decode().strip().replace("\n", ", ")[:100] or "Codec unavailable"
                     db.execute("UPDATE links SET note=?,status=? WHERE id=?", (note, "Ready" if good else "Failed", key))
                     self.log(db, f"#{key} {note}")
@@ -243,5 +255,7 @@ class Store:
             for item in items:
                 item["expired"] = expired(item["url"])
             return dict(items=items, events=[list(r) for r in db.execute("SELECT * FROM events ORDER BY rowid DESC LIMIT 30")])
+
+
 
 

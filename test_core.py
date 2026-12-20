@@ -75,3 +75,17 @@ class Vault(unittest.TestCase):
         self.assertEqual(len(files), 1)
         files[0].write_bytes(b"changed")
         self.assertEqual(self.store.call(dict(op="verify", id=2))["items"][0]["status"], "Failed")
+
+    @patch("core.ssl.create_default_context")
+    @patch("core.socket.create_connection")
+    @patch("core.http.client.HTTPSConnection")
+    def test_connection_lifetime(self, https, dial, tls):
+        response = Response(b"abc")
+        conn = https.return_value
+        conn.getresponse.return_value = response
+        conn.close.side_effect = response.close
+        with connect("https://93.184.216.34/example.png", {}) as source:
+            self.assertEqual(source.read(), b"abc")
+            conn.close.assert_not_called()
+        conn.close.assert_called_once()
+        self.assertTrue(response.closed)
